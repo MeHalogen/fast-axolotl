@@ -99,6 +99,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Install a pinned Python before the Rust steps. Without it, PyO3's build
+      # script finds the runner's system Python (3.14), which PyO3 0.23 rejects.
+      - name: Set up Python
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -116,6 +124,8 @@ jobs:
         run: cargo fmt --check
 
       - name: Run clippy
+        env:
+          PYO3_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: cargo clippy --all-targets -- -D warnings
 
   version-bump:
