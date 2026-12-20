@@ -884,3 +884,114 @@ class TestHuggingFaceDatasetReader:
 
         with pytest.raises(ValueError, match="DatasetDict.*split subdirectory"):
             self._ids(tmp_path, dataset_type)
+
+
+class TestStreamingRoundTrip:
+    """Write real files, then read them back through streaming_dataset_reader (#7)."""
+
+    ROWS = 250
+    BATCH_SIZE = 100
+
+    @staticmethod
+    def _dataset():
+        from datasets import Dataset
+
+        n = TestStreamingRoundTrip.ROWS
+        return Dataset.from_dict(
+            {
+                "id": list(range(n)),
+                "text": [f"row {i}" for i in range(n)],
+                "score": [i / 4 for i in range(n)],
+            }
+        )
+
+    @classmethod
+    def _read(cls, path, dataset_type="auto"):
+        from fast_axolotl import streaming_dataset_reader
+
+        return list(
+            streaming_dataset_reader(str(path), dataset_type, batch_size=cls.BATCH_SIZE)
+        )
+
+    @classmethod
+    def _check(cls, batches, *, typed=True):
+        n = cls.ROWS
+        assert [len(batch["id"]) for batch in batches] == [100, 100, 50]
+        for batch in batches:
+            assert set(batch) == {"id", "text", "score"}
+        flat = {
+            name: [value for batch in batches for value in batch[name]]
+            for name in ("id", "text", "score")
+        }
+        assert flat["text"] == [f"row {i}" for i in range(n)]
+        if typed:
+            assert flat["id"] == list(range(n))
+            assert flat["score"] == [i / 4 for i in range(n)]
+        else:
+            # CSV carries no types: the reader infers them per batch
+            assert [int(v) for v in flat["id"]] == list(range(n))
+            assert [float(v) for v in flat["score"]] == [i / 4 for i in range(n)]
+
+    def test_parquet(self, tmp_path):
+        path = tmp_path / "data.parquet"
+        self._dataset().to_parquet(str(path))
+
+        self._check(self._read(path))
+        self._check(self._read(path, "parquet"))
+
+    def test_jsonl(self, tmp_path):
+        path = tmp_path / "data.jsonl"
+        self._dataset().to_json(str(path), lines=True)
+
+        self._check(self._read(path))
+        self._check(self._read(path, "jsonl"))
+
+    def test_json_array(self, tmp_path):
+        path = tmp_path / "data.json"
+        self._dataset().to_json(str(path), lines=False)
+
+        self._check(self._read(path))
+
+    def test_csv(self, tmp_path):
+        path = tmp_path / "data.csv"
+        self._dataset().to_csv(str(path), index=False)
+
+        self._check(self._read(path), typed=False)
+
+    def test_gzipped_jsonl(self, tmp_path):
+        import gzip
+
+        plain = tmp_path / "plain.jsonl"
+        self._dataset().to_json(str(plain), lines=True)
+        path = tmp_path / "data.jsonl.gz"
+        with gzip.open(path, "wb") as out:
+            out.write(plain.read_bytes())
+
+        self._check(self._read(path))
+
+    def test_huggingface_dataset_directory(self, tmp_path):
+        path = tmp_path / "saved"
+        self._dataset().save_to_disk(str(path))
+
+        self._check(self._read(path))
+        self._check(self._read(path, "hf_dataset"))
+
+    def test_a_batch_size_larger_than_the_file_gives_one_batch(self, tmp_path):
+        from fast_axolotl import streaming_dataset_reader
+
+        path = tmp_path / "data.parquet"
+        self._dataset().to_parquet(str(path))
+
+        batches = list(streaming_dataset_reader(str(path), "parquet", batch_size=1000))
+
+        assert [len(batch["id"]) for batch in batches] == [self.ROWS]
+
+    def test_rust_streaming_dataset_yields_the_same_batches(self, tmp_path):
+        from fast_axolotl import RustStreamingDataset
+
+        path = tmp_path / "data.parquet"
+        self._dataset().to_parquet(str(path))
+
+        dataset = RustStreamingDataset(str(path), "parquet", batch_size=self.BATCH_SIZE)
+
+        self._check(list(dataset))
