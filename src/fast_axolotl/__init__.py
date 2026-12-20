@@ -25,10 +25,9 @@ import axolotl
 ```
 """
 
-__version__ = "0.2.0"
-
 import logging
 import sys
+from importlib.metadata import PackageNotFoundError, version as _distribution_version
 from typing import Iterator, Dict, Any, Optional, List, Tuple
 
 LOG = logging.getLogger(__name__)
@@ -70,6 +69,23 @@ except ImportError as e:
     _rust_deduplicate_indices = None
     _rust_pad_sequences = None
     _rust_create_padding_mask = None
+
+
+def _package_version() -> str:
+    """
+    The installed version, which maturin takes from ``Cargo.toml``. If the package
+    metadata is missing (for example, running from a source checkout that was never
+    installed), use the version the Rust extension was built with.
+    """
+    try:
+        return _distribution_version("fast-axolotl")
+    except PackageNotFoundError:
+        if _get_rust_version is not None:
+            return _get_rust_version()
+        return "unknown"
+
+
+__version__ = _package_version()
 
 
 def is_available() -> bool:

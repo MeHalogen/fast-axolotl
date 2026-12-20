@@ -183,7 +183,7 @@ fn _rust_ext(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// Get the fast-axolotl version
 #[pyfunction]
 fn get_version() -> &'static str {
-    "0.2.0"
+    env!("CARGO_PKG_VERSION")
 }
 
 /// List all supported formats

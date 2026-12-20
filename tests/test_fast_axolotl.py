@@ -28,6 +28,42 @@ def test_version():
     assert fa.__version__ in version
 
 
+def test_version_comes_from_cargo_toml():
+    """The Python and Rust versions both come from Cargo.toml, so they cannot drift."""
+    import re
+    from pathlib import Path
+
+    import fast_axolotl as fa
+
+    if not fa.is_available():
+        pytest.skip("Rust extension not built")
+
+    cargo_toml = Path(__file__).resolve().parents[1] / "Cargo.toml"
+    match = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml.read_text(), re.M)
+    assert match is not None
+
+    from fast_axolotl._rust_ext import get_version as rust_version
+
+    assert rust_version() == match.group(1)
+    assert fa.__version__ == match.group(1)
+    assert fa.get_version() == f"{fa.__version__} (rust: {rust_version()})"
+
+
+def test_version_falls_back_to_the_rust_version(monkeypatch):
+    """Without package metadata, __version__ is the version the extension was built with."""
+    import fast_axolotl as fa
+
+    def missing(_name):
+        raise fa.PackageNotFoundError
+
+    monkeypatch.setattr(fa, "_distribution_version", missing)
+    monkeypatch.setattr(fa, "_get_rust_version", lambda: "9.9.9")
+    assert fa._package_version() == "9.9.9"
+
+    monkeypatch.setattr(fa, "_get_rust_version", None)
+    assert fa._package_version() == "unknown"
+
+
 def test_is_available():
     """Test is_available function."""
     import fast_axolotl
