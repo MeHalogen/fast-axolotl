@@ -28,6 +28,42 @@ def test_version():
     assert fa.__version__ in version
 
 
+def test_version_comes_from_cargo_toml():
+    """The Python and Rust versions both come from Cargo.toml, so they cannot drift."""
+    import re
+    from pathlib import Path
+
+    import fast_axolotl as fa
+
+    if not fa.is_available():
+        pytest.skip("Rust extension not built")
+
+    cargo_toml = Path(__file__).resolve().parents[1] / "Cargo.toml"
+    match = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml.read_text(), re.M)
+    assert match is not None
+
+    from fast_axolotl._rust_ext import get_version as rust_version
+
+    assert rust_version() == match.group(1)
+    assert fa.__version__ == match.group(1)
+    assert fa.get_version() == f"{fa.__version__} (rust: {rust_version()})"
+
+
+def test_version_falls_back_to_the_rust_version(monkeypatch):
+    """Without package metadata, __version__ is the version the extension was built with."""
+    import fast_axolotl as fa
+
+    def missing(_name):
+        raise fa.PackageNotFoundError
+
+    monkeypatch.setattr(fa, "_distribution_version", missing)
+    monkeypatch.setattr(fa, "_get_rust_version", lambda: "9.9.9")
+    assert fa._package_version() == "9.9.9"
+
+    monkeypatch.setattr(fa, "_get_rust_version", None)
+    assert fa._package_version() == "unknown"
+
+
 def test_is_available():
     """Test is_available function."""
     import fast_axolotl
@@ -653,6 +689,43 @@ class TestArrowIpcReaders:
         return list(
             streaming_dataset_reader(str(path), dataset_type, batch_size=batch_size)
         )
+
+    @pytest.mark.parametrize(
+        ("dataset_type", "compression"),
+        [
+            ("arrow", None),
+            ("feather", "lz4"),
+            ("feather", "zstd"),
+            ("hf_dataset", None),
+        ],
+    )
+    def test_batch_size_does_not_limit_input_batches(
+        self, tmp_path, dataset_type, compression
+    ):
+        # Five input batches exceed the requested two rows per output batch (#14).
+        table = self._table(50)
+        path = tmp_path / f"data.{dataset_type}"
+        if dataset_type == "hf_dataset":
+            from datasets import Dataset
+
+            Dataset(table).save_to_disk(str(path), num_shards=5)
+        elif dataset_type == "feather":
+            from pyarrow import feather
+
+            feather.write_feather(table, path, compression=compression, chunksize=10)
+        else:
+            import pyarrow as pa
+
+            with (
+                pa.OSFile(str(path), "wb") as sink,
+                pa.ipc.new_file(sink, table.schema) as writer,
+            ):
+                writer.write_table(table, max_chunksize=10)
+
+        batches = self._read(path, dataset_type, 2)
+
+        assert [len(batch["id"]) for batch in batches] == [2] * 25
+        assert [i for batch in batches for i in batch["id"]] == list(range(50))
 
     def test_hf_save_to_disk_directory(self, tmp_path):
         from datasets import Dataset
