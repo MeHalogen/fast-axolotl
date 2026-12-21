@@ -384,6 +384,48 @@ class TestShim:
         )
         assert result.returncode == 0, result.stderr
 
+    def test_registered_modules_can_be_reached_with_from_import(self):
+        """Without axolotl installed, from-imports of the shimmed modules work."""
+        import subprocess
+        import sys
+        import textwrap
+
+        import fast_axolotl
+
+        if not fast_axolotl.is_available():
+            pytest.skip("Rust extension not available")
+
+        script = textwrap.dedent(
+            """
+            import importlib.util
+            import sys
+
+            import fast_axolotl
+
+            if importlib.util.find_spec("axolotl") is not None:
+                sys.exit(0)  # the real axolotl is installed, nothing to check
+
+            from axolotl.utils.data.rust_streaming import streaming_dataset_reader
+            from axolotl.rust_ext.axolotl_ext import (
+                streaming_dataset_reader as ext_reader,
+            )
+
+            assert streaming_dataset_reader is fast_axolotl.streaming_dataset_reader
+            assert callable(ext_reader)
+
+            try:
+                import axolotl.utils.data.rust_streaming
+            except ModuleNotFoundError as exc:
+                assert exc.name == "axolotl", exc.name
+            else:
+                raise AssertionError("plain dotted import should need the real axolotl")
+            """
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+
     def test_all_exports(self):
         """Test that all expected functions are exported."""
         import fast_axolotl
